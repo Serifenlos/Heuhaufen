@@ -23,7 +23,7 @@ from datetime import datetime
 
 import httpx
 
-from .. import config, db, geheim
+from .. import config, db, geheim, merkmale
 from .basis import (Credential, Found, Plattform, PlatformError, Results, result_limit, search_aspects,
                     search_categories)
 
@@ -36,6 +36,8 @@ PAGE_SIZE = 200                # Treffer je Abfrage (höchstens)
 PICKUP_RADIUS_ALL_KM = 1000    # Abholmodus „alle anzeigen“: praktisch ganz Deutschland
 PICKUP_EVERY = 3600            # Abholsuche höchstens stündlich; Abholangebote ändern sich selten
 SPLIT_FOR = 6 * 3600           # „Beides“ mit mehr als 200 Treffern: so lange gleich getrennt suchen
+IGNORED_SHARE = 0.98           # Merkmal-Filter lässt mindestens so viel der Treffer übrig: eBay hat ihn übergangen
+MAX_OWN_CHECKS = 50            # so viele Angebote prüft ein Suchlauf höchstens selbst (je eine Abfrage), Rest später
 FORMATS = {"auction": ["AUCTION"], "fixed": ["FIXED_PRICE"], "both": ["AUCTION", "FIXED_PRICE"]}
 
 
@@ -155,6 +157,15 @@ class EbayClient:
                 break
             items.total = max(total, len(items))   # es gäbe weitere Seiten
         return items
+
+    async def total(self, params: dict, plz: str = "", purpose: str = "pruefung") -> tuple[int, bool]:
+        """Trefferzahl einer Suche (eine Abfrage, limit=1). Zweiter Wert: eBay warnt, es habe Merkmale nicht
+        angewendet."""
+        r = await self._get("/buy/browse/v1/item_summary/search", {**params, "limit": "1"}, plz, purpose)
+        if r.status_code != 200:
+            raise EbayError(_error_text(r))
+        data = r.json()
+        return int(data.get("total") or 0), bool(_aspects_ignored(data, params))
 
     async def aspect_distributions(self, q: str | None, category: str, plz: str = "") -> list[dict]:
         """Artikelmerkmale der Treffer in einer Kategorie mit Anzahl je Wert (fieldgroups=ASPECT_REFINEMENTS).
@@ -496,18 +507,88 @@ class EbayPlattform(Plattform):
     # ------------------------------------------------------------ Suchen
 
     @staticmethod
-    def _category_params(s: dict, category: str | None) -> dict | None:
-        """Zusätzliche Parameter für die Suche in einer Kategorie, mit den Artikelmerkmalen des Gesuchs."""
+    def _category_params(s: dict, category: str | None, aspects: list[dict] | None = None) -> dict | None:
+        """Zusätzliche Parameter für die Suche in einer Kategorie, mit den Artikelmerkmalen des Gesuchs
+        (aspects: nur diese, sonst alle)."""
         if not category:
             return None
         params = {"category_ids": category}
-        af = aspect_filter(category, search_aspects(s))
+        af = aspect_filter(category, search_aspects(s) if aspects is None else aspects)
         if af:
             params["aspect_filter"] = af
         return params
 
+    async def _split_aspects(self, client: EbayClient, s: dict, category: str | None, plz: str,
+                             now: float) -> tuple[list[dict], list[dict]]:
+        """Merkmale des Gesuchs für die Suche in einer Kategorie, aufgeteilt in (filtert eBay, prüft Heuhaufen
+        selbst). eBay kennt Merkmale je Kategorie und übergeht unbekannte ohne Warnung, z. B. „Größe“ in
+        „Herrenmode“ (siehe merkmale.py). Ob ein Merkmal wirkt, zeigt die Trefferzahl in der Kategorie mit und
+        ohne Filter (je eine Abfrage, eine Woche gemerkt): Bleiben fast alle Treffer, hat eBay es übergangen."""
+        aspects = search_aspects(s)
+        if not category or not aspects:
+            return aspects, []
+        applied: list[dict] = []
+        own: list[dict] = []
+        base: int | None = None
+        params = {"category_ids": category}
+        row = db.q1("SELECT level FROM categories WHERE platform = ? AND id = ?", (self.key, category))
+        if row and row["level"] == 1 and s["query"]:
+            params["q"] = s["query"]   # in einer Hauptkategorie verlangt eBay einen Suchbegriff (Fehler 12013)
+        for a in aspects:
+            works = merkmale.support(self.key, category, a["name"], now)
+            if works is None:
+                if base is None:
+                    base, _ = await client.total(params, plz)
+                count, warned = await client.total({**params, "aspect_filter": aspect_filter(category, [a])}, plz)
+                if base or warned:   # ohne Treffer in der Kategorie lässt sich nichts sagen: nächstes Mal wieder
+                    works = not warned and count < base * IGNORED_SHARE
+                    merkmale.remember_support(self.key, category, a["name"], works, now)
+                    if not works:
+                        log.info("eBay filtert „%s“ in Kategorie %s nicht (%d von %d Treffern), Heuhaufen prüft "
+                                 "selbst.", a["name"], category, count, base)
+                else:
+                    works = True
+            (applied if works else own).append(a)
+        return applied, own
+
+    async def _check_own(self, client: EbayClient, found: dict[str, tuple[dict, bool]],
+                         own: dict[str, list[dict]], plz: str, now: float) -> dict[str, tuple[dict, bool]]:
+        """Angebote, deren Merkmale eBay nicht gefiltert hat, selbst prüfen (merkmale.fits). Die Merkmale eines
+        Angebots holt Heuhaufen einmal (getItem, gezählt als „pruefung“) und merkt sie sich. Höchstens
+        MAX_OWN_CHECKS neue je Suchlauf; der Rest bleibt bis zum nächsten Suchlauf draußen."""
+        kept: dict[str, tuple[dict, bool]] = {}
+        budget = MAX_OWN_CHECKS
+        later = 0
+        for item_id, entry in found.items():
+            wanted = own.get(item_id)
+            if not wanted:
+                kept[item_id] = entry
+                continue
+            aspects = merkmale.known(item_id, now)
+            if aspects is None:
+                if budget <= 0:
+                    later += 1
+                    continue
+                budget -= 1
+                try:
+                    raw = await client.get_item(item_id, plz, purpose="pruefung")
+                except EbayError as e:
+                    log.info("Merkmale von %s: %s", item_id, e)
+                    budget = 0   # etwa Tageslimit: diesmal keine weiteren Abfragen
+                    later += 1
+                    continue
+                aspects = [(a.get("name") or "", a.get("value") or "")
+                           for a in (raw or {}).get("localizedAspects") or []]
+                merkmale.store(item_id, aspects, now)
+            if merkmale.fits(aspects, entry[0].get("title") or "", wanted):
+                kept[item_id] = entry
+        if later:
+            log.info("%d Angebote prüft Heuhaufen beim nächsten Suchlauf.", later)
+        return kept
+
     async def _search_shipped(self, client: EbayClient, s: dict, formats: list[str], plz: str,
-                              now: float, category: str | None = None, pages: int = 3) -> tuple[list[dict], bool]:
+                              now: float, category: str | None = None, pages: int = 3,
+                              aspects: list[dict] | None = None) -> tuple[list[dict], bool]:
         """Angebote mit Versand nach Deutschland (Strategie siehe oben), höchstens pages Seiten je Format.
         Dazu, ob eBay mehr Treffer hatte (Grenze des Gesuchs erreicht)."""
         def filters(fmts: list[str]) -> list[str]:
@@ -520,7 +601,7 @@ class EbayPlattform(Plattform):
                 f.append("maxDeliveryCost:0")
             return f
 
-        extra = self._category_params(s, category)
+        extra = self._category_params(s, category, aspects)
         split = (s["id"], category)
         found: list[dict] = []
         capped = False
@@ -550,13 +631,18 @@ class EbayPlattform(Plattform):
         categories: list[str | None] = search_categories(s, self.key) or [None]
         pages = max(1, result_limit(s, settings) // PAGE_SIZE)   # Treffergrenze des Gesuchs (Issue #15)
         found: dict[str, tuple[dict, bool]] = {}
+        own: dict[str, list[dict]] = {}   # Angebotsnummer → Merkmale, die Heuhaufen selbst prüft
+        split = {category: await self._split_aspects(client, s, category, plz, now) for category in categories}
         capped = False
         for category in categories:
-            shipped, more = await self._search_shipped(client, s, formats, plz, now, category, pages)
+            applied, mine = split[category]
+            shipped, more = await self._search_shipped(client, s, formats, plz, now, category, pages, applied)
             capped = capped or more
             for summary in shipped:
                 if summary.get("itemId"):
                     found[summary["itemId"]] = (summary, False)
+                    if mine:
+                        own[summary["itemId"]] = mine
         if pickup_now:
             search_radius = radius if s["pickup_mode"] == "radius" else PICKUP_RADIUS_ALL_KM
             filters = self._base_filters(s) + [
@@ -568,13 +654,18 @@ class EbayPlattform(Plattform):
                 "pickupRadiusUnit:km",
             ]
             for category in categories:
-                extra = self._category_params(s, category)
+                applied, mine = split[category]
+                extra = self._category_params(s, category, applied)
                 got = await client.search(s["query"] or None, filters, None, plz, max_pages=pages, extra=extra)
                 capped = capped or not getattr(got, "complete", True)
                 for summary in got:
                     if summary.get("itemId"):   # auch Angebote mit Versand: so kennt Heuhaufen die Entfernung
                         found[summary["itemId"]] = (summary, True)
+                        if mine:
+                            own[summary["itemId"]] = mine
             self._pickup_runs[s["id"]] = now
+        if own:
+            found = await self._check_own(client, found, own, plz, now)
         return Found(found, keep_pickup=pickup_wanted and not pickup_now, capped=capped)
 
     async def fetch(self, item_id: str, settings: dict, purpose: str,

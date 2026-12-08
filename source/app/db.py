@@ -234,6 +234,23 @@ CREATE TABLE IF NOT EXISTS item_details (
     fetched_at      REAL NOT NULL
 );
 
+-- Artikelmerkmale, die die Plattform in einer Kategorie nicht filtert, prüft Heuhaufen selbst (merkmale.py).
+-- Ob ein Merkmal in einer Kategorie wirkt, gilt für alle Konten.
+CREATE TABLE IF NOT EXISTS aspect_support (
+    platform    TEXT NOT NULL,
+    category    TEXT NOT NULL,
+    name        TEXT NOT NULL,      -- Merkmal, klein geschrieben
+    applies     INTEGER NOT NULL,   -- 1: die Plattform filtert es, 0: sie übergeht es
+    checked_at  REAL NOT NULL,
+    PRIMARY KEY (platform, category, name)
+);
+-- Alle Merkmale eines Angebots (item_details hat nur die ersten für die Galerie)
+CREATE TABLE IF NOT EXISTS item_aspects (
+    item_id     TEXT PRIMARY KEY,
+    aspects     TEXT NOT NULL,      -- JSON [[Name, Wert], …]
+    fetched_at  REAL NOT NULL
+);
+
 """
 
 # Abfragen je Tag, Konto und Plattform, dazu dieselben nach Zweck (plattformen/basis.PURPOSES). Jedes Konto

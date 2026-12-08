@@ -22,7 +22,7 @@ import logging
 import time
 from urllib.parse import quote
 
-from . import db, details, images, kategorien, market, notify, signed, util, wieder
+from . import db, details, images, kategorien, market, merkmale, notify, signed, util, wieder
 from .plattformen import liste as plattformen
 from .plattformen.basis import Plattform, PlatformError
 
@@ -141,6 +141,7 @@ class Watcher:
         self._settings = {}
         db.prune()
         wieder.prune()
+        merkmale.prune()
         images.cleanup_if_due()
         await self.check_endings()
         await self.check_reminders()

@@ -24,7 +24,8 @@ from dataclasses import dataclass
 PURPOSES = {"suche": "Suche nach neuen Angeboten", "endspurt": "Endspurt vor Auktionsende",
             "erinnerung": "Erinnerung 1 Min vor Ende", "durchschnitt": "Durchschnittspreis",
             "galerie": "Galerie (Beschreibung und Gebote)", "merkmale": "Vorschläge für Artikelmerkmale",
-            "herz": "Auktionen mit Herz über dem Limit"}
+            "herz": "Auktionen mit Herz über dem Limit",
+            "pruefung": "Artikelmerkmale selbst prüfen (z. B. Größe)"}
 
 LISTING_FIELDS = (
     "item_id", "platform", "title", "url", "image", "images", "condition_text", "is_auction", "has_bin",

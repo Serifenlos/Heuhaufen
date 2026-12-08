@@ -203,6 +203,14 @@
       "oAP" : "\/build\/app\/market.py",
       "oF" : 1
     },
+    "\/source\/app\/merkmale.py" : {
+      "cB" : 0,
+      "ft" : 8192,
+      "hM" : 0,
+      "oA" : 2,
+      "oAP" : "\/build\/app\/merkmale.py",
+      "oF" : 1
+    },
     "\/source\/app\/netz.py" : {
       "cB" : 0,
       "ft" : 8192,
@@ -513,7 +521,7 @@
     "displayValueWasSetByUser" : 0,
     "iconImageName" : "brackets-pale",
     "iconImageWasSetByUser" : 0,
-    "lastBuiltDate" : 816620933.96907997
+    "lastBuiltDate" : 818430009.42352104
   },
   "projectSettings" : {
     "abortBuildOnError" : 1,
