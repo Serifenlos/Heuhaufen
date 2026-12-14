@@ -2,15 +2,26 @@
 {% import "includes/ui.html" as ui %}
 {% block title %}{{ s.title }} – {{ app_name }}{% endblock %}
 {% block content %}
-<nav class="mt-5 mb-2.5 text-sm"><a class="text-muted no-underline before:mr-1.5 before:content-['‹'] hover:text-ink" href="/">Alle Gesuche</a></nav>
+<nav class="mt-5 mb-2.5 text-sm"><a class="text-muted no-underline before:mr-1.5 before:content-['‹'] hover:text-ink" href="/gesuche">Alle Gesuche</a></nav>
 
 <section class="mt-2 mb-2 flex flex-wrap items-start justify-between gap-x-8 gap-y-5">
   <div>
     <h1>{{ s.title }}</h1>
-    <p class="mt-1.5 max-w-[62ch] text-muted">{{ s.description }}. {{ s.limit }}.{% if category_names %} Nur in {{ category_names|join(', ') }}.{% endif %}{% if aspect_text %} Merkmale: {{ aspect_text }}.{% endif %}{% if s.exclude %} Ohne „{{ s.exclude }}“.{% endif %}</p>
-    <p class="mt-3 flex items-center gap-2 text-sm text-ink-2">
-      <span class="size-1.75 rounded-full {{ 'bg-accent' if s.active else 'bg-muted opacity-60' }}" aria-hidden="true"></span>
-      {% if s.active %}Aktiv, zuletzt gesucht {{ ago(s.last_run, now) }}{% else %}Pausiert{% endif %}
+    <p class="mt-1.5 max-w-[62ch] text-muted">{{ s.description }}. {{ s.limit }}.{% if aspect_text %} Merkmale: {{ aspect_text }}.{% endif %}{% if s.exclude %} Ohne „{{ s.exclude }}“.{% endif %}</p>
+    {% if categories %}
+    {# Issue #27: die Kategorien des Gesuchs mit ganzem Pfad, die gewählte Ebene hervorgehoben #}
+    <ul class="mt-1.5 grid max-w-[62ch] gap-0.5 text-muted" data-categories-shown>
+      {% for c in categories %}
+      <li>{{ 'Nur in' if loop.first else 'oder' }} {% if c.path %}{{ c.path }} › {% endif %}<span class="font-medium text-ink-2">{{ c.name }}</span></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {# Issue #25: Sucht Heuhaufen gerade danach, dreht sich das Zeichen; app.js fragt nach und lädt die Seite
+       neu, sobald die Suche durch ist (data-search-busy). #}
+    <p class="mt-3 flex items-center gap-2 text-sm text-ink-2" {% if state %}data-search-busy="{{ s.id }}"{% endif %}>
+      {% if state %}{{ ui.spinner(15) }}<span data-busy-text>{{ 'Sucht gerade …' if state == 'running' else 'Sucht gleich …' }}</span>
+      {% else %}<span class="size-1.75 rounded-full {{ 'bg-accent' if s.active else 'bg-muted opacity-60' }}" aria-hidden="true"></span>
+      {% if s.active %}Aktiv, zuletzt gesucht {{ ago(s.last_run, now) }}{% else %}Pausiert{% endif %}{% endif %}
     </p>
   </div>
   {# Nur Symbole; der Name steht im Tooltip (title) und für Screenreader in aria-label #}
@@ -36,8 +47,10 @@
   </div>
   {% if s.matches %}
   {% with offers = s.matches, kind = 'matches' %}{% include "includes/offer_list.html" %}{% endwith %}
+  {% elif state %}
+  <p class="mt-1.5 mb-3 max-w-[70ch] text-muted">Heuhaufen sucht gerade. Die Treffer erscheinen hier von selbst.</p>
   {% elif not s.last_run %}
-  <p class="mt-1.5 mb-3 max-w-[70ch] text-muted">Die erste Suche startet gleich. Lade die Seite in einem Moment neu.</p>
+  <p class="mt-1.5 mb-3 max-w-[70ch] text-muted">{% if s.active %}Heuhaufen sucht, sobald der Zugang zu eBay eingerichtet ist. <a href="/settings">Einstellungen</a>{% else %}Das Gesuch ist pausiert.{% endif %}</p>
   {% else %}
   <p class="mt-1.5 mb-3 max-w-[70ch] text-muted">Gerade liegt nichts unter deinem Limit. Heuhaufen sucht weiter und meldet sich.</p>
   {% endif %}

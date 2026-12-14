@@ -1447,6 +1447,70 @@
   }
 
   // ------------------------------------------------------------------
+  // „Sucht gerade …“ (Issue #25). Wo die Seite eine laufende oder gleich startende Suche zeigt
+  // ([data-search-busy] mit der Nummer des Gesuchs: Seite des Gesuchs, Kacheln der Übersicht), fragt der Browser
+  // alle BUSY_EVERY bei /suchstatus nach. Ist eine dieser Suchen durch, lädt er die Seite neu und zeigt die
+  // Treffer. Nicht mitten in der Galerie, einem Dialog, einer Eingabe oder solange „Rückgängig“ zu sehen ist:
+  // Dann wartet er. Nach BUSY_MAX gibt er auf (z. B. eBay nicht erreichbar), Neuladen geht dann von Hand.
+
+  var BUSY_EVERY = 2500;               // ms
+  var BUSY_MAX = 10 * 60 * 1000;       // ms
+  var busyMarks = document.querySelectorAll("[data-search-busy]");
+
+  if (busyMarks.length && typeof window.fetch === "function") {
+    var busyIds = [];
+    Array.prototype.forEach.call(busyMarks, function (el) {
+      var id = el.getAttribute("data-search-busy");
+      if (busyIds.indexOf(id) < 0) busyIds.push(id);
+    });
+    var busySince = Date.now();
+    var busyDone = false;
+    var typed = false;
+    document.addEventListener("input", function () { typed = true; });
+
+    var busyText = function (id, state) {
+      Array.prototype.forEach.call(document.querySelectorAll('[data-search-busy="' + id + '"] [data-busy-text]'), function (el) {
+        el.textContent = state === "running" ? "Sucht gerade …" : "Sucht gleich …";
+      });
+    };
+
+    var canReload = function () {
+      var undo = document.querySelector("[data-undo]");
+      return !galleryOpen() && !dialogOpen() && !typed && !(undo && !undo.hidden);
+    };
+
+    var pollBusy = function () {
+      if (Date.now() - busySince > BUSY_MAX) return;
+      if (busyDone) {   // fertig, aber gerade unpassend: gleich noch einmal versuchen
+        if (canReload()) reloadPage(); else window.setTimeout(pollBusy, 1000);
+        return;
+      }
+      if (document.hidden) {
+        window.setTimeout(pollBusy, BUSY_EVERY);
+        return;
+      }
+      fetch("/suchstatus?ids=" + busyIds.join(","), { credentials: "same-origin", headers: { Accept: "application/json" } })
+        .then(function (response) {
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          return response.json();
+        })
+        .then(function (states) {
+          busyIds.forEach(function (id) {
+            if (!(id in states)) return;
+            if (states[id]) busyText(id, states[id]);
+            else busyDone = true;
+          });
+          window.setTimeout(pollBusy, busyDone ? 0 : BUSY_EVERY);
+        })
+        .catch(function (error) {
+          console.info("Heuhaufen: Suchstatus nicht abgefragt (" + error.message + ")");
+          window.setTimeout(pollBusy, BUSY_EVERY * 2);
+        });
+    };
+    window.setTimeout(pollBusy, BUSY_EVERY);
+  }
+
+  // ------------------------------------------------------------------
   // Kategorien im Gesuch-Formular (Issue #13): Dialog zum Durchklicken wie in der eBay-App, dazu Suche
   // und Vorschläge zum Suchbegriff. Die Listen kommen als HTML von /kategorien/… (category_list.html).
   // Gewählte Kategorien stehen als Chips mit verstecktem Feld „category“ im Formular.

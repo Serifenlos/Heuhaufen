@@ -72,6 +72,14 @@
       <p class="text-note text-ink-2">„{{ d.condition_note }}“</p>
       {% endif %}
 
+      {% set cat = category_trail(v.platform, v.category) %}
+      {% if cat %}{# Issue #27: Kategorie bei der Plattform mit ganzem Pfad #}
+      <section class="grid gap-1.5" data-category>
+        <h3 class="text-[11.5px] font-semibold tracking-[0.06em] text-muted uppercase">Kategorie</h3>
+        <p class="text-meta text-ink-2">{{ cat.full }}</p>
+      </section>
+      {% endif %}
+
       {% if d and d.aspects %}
       <section class="grid gap-1.5">
         <h3 class="text-[11.5px] font-semibold tracking-[0.06em] text-muted uppercase">Artikelmerkmale</h3>

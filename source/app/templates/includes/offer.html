@@ -41,20 +41,27 @@
        href="{{ v.url }}" target="_blank" rel="noopener noreferrer" data-gallery="{{ gallery_url(v) }}" data-platform="{{ v.platform_name }}">
       <span class="grid min-w-0 gap-0.75">
         <span class="line-clamp-2 leading-[1.35] font-medium group-hover/offer:underline group-hover/offer:decoration-1 group-hover/offer:underline-offset-3">{{ v.title }}</span>
+        {% set cat = category_trail(v.platform, v.category) %}
         <span class="text-sm text-muted">{% if v.auction %}<span class="mr-1 inline-flex align-[-3px] text-heart [&>svg]:size-4" data-keep-mark title="Mit Herz: Heuhaufen meldet sich vor dem Ende, auch über dem Limit" {% if not v.keep %}hidden{% endif %}>{{ ui.icon('heart') }}</span>{% endif %}{{ v.kind }}{% if v.auction %}, {{ v.bid_count or 0 }} {{ 'Gebot' if v.bid_count == 1 else 'Gebote' }}{% endif %}
           {%- if v.condition %} · <span data-defect="{{ 'true' if v.defect else 'false' }}" class="data-[defect=true]:font-medium data-[defect=true]:text-over" title="{{ v.condition_full }}">{{ v.condition }}</span>{% endif %}</span>
+        {# Issue #27: aus welcher Kategorie das Angebot kommt (die letzten zwei Ebenen, ganzer Pfad im Tooltip) #}
+        {% if cat %}<span class="truncate text-meta text-muted" title="{{ cat.full }}" data-category>{{ cat.short }}</span>{% endif %}
         {% if v.search_title %}<span class="truncate text-meta text-muted">Gesuch „{{ v.search_title }}“</span>{% endif %}
         {% for flag in v.flags %}<span class="text-meta font-medium text-tight">{{ flag }}</span>{% endfor %}
       </span>
       <span class="grid justify-items-start gap-1 text-left md:justify-items-end md:text-right">
         {% if shown is not none %}
-        {# Groß der Preis mit Versand (Einstellungen → Anzeige), darunter klein, woraus er besteht („21,50 + 6,19“) #}
-        <span class="{{ ui.num() }} text-section font-semibold">{{ eur(shown) }}</span>
-        {% if v.near and v.shipping_known and v.shipping and not v.pickup_only %}
-        <span class="text-meta text-muted">bei Abholung, sonst + {{ eur(v.shipping) }} Versand</span>
-        {% elif v.shipping_known and v.shipping and not v.pickup_only %}
-        <span class="text-meta text-muted">{% if prices_with_shipping %}{{ eur(v.rel_price, sign=false) }} + {{ eur(v.shipping, sign=false) }}{% else %}zzgl. {{ eur(v.shipping) }} Versand{% endif %}</span>
-        {% elif v.shipping_known and not v.shipping and not v.pickup_only %}<span class="text-meta text-muted">Versand kostenlos</span>{% endif %}
+        {# Groß der Preis mit Versand (Einstellungen → Anzeige), daneben in derselben Zeile klein, woraus er besteht
+           („27,69 € 21,50 + 6,19“, Issue #26). Umbruch nur, wenn es gar nicht passt. #}
+        <span class="flex flex-wrap items-baseline gap-x-2 md:justify-end" data-price-line>
+          <span class="{{ ui.num() }} text-section font-semibold">{{ eur(shown) }}</span>
+          {%- if v.near and v.shipping_known and v.shipping and not v.pickup_only %}
+          <span class="text-meta text-muted">bei Abholung, sonst + {{ eur(v.shipping) }} Versand</span>
+          {%- elif v.shipping_known and v.shipping and not v.pickup_only %}
+          <span class="{{ ui.num() }} text-meta text-muted">{% if prices_with_shipping %}{{ eur(v.rel_price, sign=false) }} + {{ eur(v.shipping, sign=false) }}{% else %}zzgl. {{ eur(v.shipping) }} Versand{% endif %}</span>
+          {%- elif v.shipping_known and not v.shipping and not v.pickup_only %}
+          <span class="text-meta text-muted">Versand kostenlos</span>{% endif %}
+        </span>
         {{ ui.limit_line(v.ratio, 'max-w-45') }}
         {% if v.market %}{% set m = v.market %}
         <span class="flex items-center gap-1.5 text-meta text-muted md:justify-end" title="{{ m.hint }}">

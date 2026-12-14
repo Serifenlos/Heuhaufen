@@ -39,7 +39,7 @@ MARKET_LOOKUPS_PER_RUN = 3     # … und dann höchstens so viele gezielte Abfra
 ITEM_FIELDS = [
     "platform", "title", "url", "image", "images", "is_auction", "has_bin", "price", "bin_price", "currency",
     "shipping", "shipping_known", "bid_count", "end_time", "country", "location_text",
-    "pickup", "pickup_only", "distance_km", "near", "epid", "cond", "condition_text",
+    "pickup", "pickup_only", "distance_km", "near", "epid", "cond", "condition_text", "category",
 ]
 
 
@@ -58,6 +58,7 @@ class Watcher:
         self.last_checks: dict[tuple, dict] = {}     # (Konto, Plattform) → Ergebnis von „Verbindung prüfen“
         self.ntfy_errors: dict = {}                  # Konto → letzter Fehler beim Senden an ntfy
         self._settings: dict = {}                    # Einstellungen je Konto, gilt für einen Takt
+        self.running: int | None = None              # Gesuch, nach dem gerade gesucht wird (Issue #25)
         self._market_next = 0.0
         self._categories_next = 0.0
 
@@ -191,14 +192,18 @@ class Watcher:
         """Neue Angebote eines Gesuchs auf allen seinen Plattformen."""
         now = time.time()
         errors = []
-        for p in plattformen.of_search(s):
-            if not p.configured(settings):
-                continue
-            try:
-                await self._discover_on(p, s, settings, now)
-            except PlatformError as e:
-                log.warning("Gesuch %s (%s): %s", s["id"], p.name, e)
-                errors.append(str(e) if len(plattformen.of_search(s)) == 1 else f"{p.name}: {e}")
+        self.running = s["id"]   # „sucht gerade“ auf der Seite des Gesuchs (Issue #25)
+        try:
+            for p in plattformen.of_search(s):
+                if not p.configured(settings):
+                    continue
+                try:
+                    await self._discover_on(p, s, settings, now)
+                except PlatformError as e:
+                    log.warning("Gesuch %s (%s): %s", s["id"], p.name, e)
+                    errors.append(str(e) if len(plattformen.of_search(s)) == 1 else f"{p.name}: {e}")
+        finally:
+            self.running = None
         db.ex("UPDATE searches SET last_run = ?, last_error = ?, initialized = CASE WHEN ? THEN initialized ELSE 1 END "
               "WHERE id = ?", (now, "; ".join(errors) or None, bool(errors), s["id"]))
 

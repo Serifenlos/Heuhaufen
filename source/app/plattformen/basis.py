@@ -30,9 +30,10 @@ PURPOSES = {"suche": "Suche nach neuen Angeboten", "endspurt": "Endspurt vor Auk
 LISTING_FIELDS = (
     "item_id", "platform", "title", "url", "image", "images", "condition_text", "is_auction", "has_bin",
     "price", "bin_price", "currency", "shipping", "shipping_known", "bid_count", "end_time", "country",
-    "location_text", "pickup", "pickup_only", "distance_km", "near", "epid", "cond",
+    "location_text", "pickup", "pickup_only", "distance_km", "near", "epid", "cond", "category",
 )
-# epid: Produkt im Katalog der Plattform (bei eBay die ePID), cond: new | used | parts
+# epid: Produkt im Katalog der Plattform (bei eBay die ePID), cond: new | used | parts,
+# category: Kategorie bei der Plattform (unterste Ebene, Nummer wie im Kategorienbaum, Issue #27)
 
 DETAIL_FIELDS = ("description_html", "condition_note", "aspects", "bidders", "min_bid", "reserve_met")
 

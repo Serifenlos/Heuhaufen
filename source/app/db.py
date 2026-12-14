@@ -128,6 +128,7 @@ CREATE TABLE IF NOT EXISTS items (
     keep            INTEGER NOT NULL DEFAULT 0,       -- Herz: Auktion auch über dem Limit verfolgen (Issue #20)
     epid            TEXT,                              -- Produkt im Katalog der Plattform (eBay: ePID)
     cond            TEXT,                              -- new | used | parts (für den Durchschnittspreis)
+    category        TEXT,                              -- Kategorie bei der Plattform, unterste Ebene (Issue #27)
     first_seen      REAL NOT NULL,
     last_seen       REAL NOT NULL,
     status          TEXT NOT NULL DEFAULT 'active',   -- active | dropped | ended | gone
@@ -285,6 +286,8 @@ DEFAULTS: dict[str, str] = {
     "app_url": "",
     # Anzeige: groß der Preis mit Versand, darunter Artikelpreis + Versand
     "price_with_shipping": "1",
+    # Was beim Öffnen erscheint (Issue #28): gesuche oder ein Reiter von „Alle Angebote“ (main.START_VIEWS)
+    "start_view": "alle",
     # Durchschnittspreis (market.py)
     "market_enabled": "1",
     "market_threshold": "15",
@@ -369,7 +372,7 @@ def _migrate() -> None:
     if "interval_minutes" not in {r["name"] for r in q("PRAGMA table_info(searches)")}:
         ex("ALTER TABLE searches ADD COLUMN interval_minutes INTEGER")
     columns = {r["name"] for r in q("PRAGMA table_info(items)")}
-    for name in ("epid", "cond", "images", "condition_text"):
+    for name in ("epid", "cond", "images", "condition_text", "category"):
         if name not in columns:
             ex(f"ALTER TABLE items ADD COLUMN {name} TEXT")
     for name in ("remind", "reminded", "keep"):

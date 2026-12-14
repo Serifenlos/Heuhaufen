@@ -119,6 +119,11 @@ font-num tabular-nums
 </svg>
 {%- endmacro %}
 
+{# Markenzeichen, das sich dreht: Heuhaufen sucht gerade (Issue #25), wie beim Ziehen zum Neuladen #}
+{% macro spinner(size=16) -%}
+<span class="grid flex-none animate-spin place-items-center text-ink-2 motion-reduce:animate-none" aria-hidden="true">{{ mark(size) }}</span>
+{%- endmacro %}
+
 {# Spielraum-Linie: wie weit der Preis noch vom Limit entfernt ist. Ton: calm | tight | over #}
 {% macro limit_line(ratio, extra='') -%}
 {% set g = gauge(ratio) -%}

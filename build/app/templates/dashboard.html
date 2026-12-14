@@ -35,7 +35,11 @@
   <li class="min-w-0">
     <a href="/searches/{{ s.id }}" {% if not s.active %}data-paused{% endif %} class="flex h-full flex-col rounded-2xl border border-line bg-surface p-3 text-inherit no-underline hover:border-control data-paused:opacity-55 sm:p-5">
       <h3 class="line-clamp-2 text-ui font-semibold leading-snug">{{ s.title }}</h3>
-      <p class="mt-0.5 truncate text-meta text-muted">Limit {{ eur(s.max_price, cents=False) }}</p>
+      {# Issue #25: Sucht Heuhaufen gerade nach diesem Gesuch, dreht sich das Zeichen (app.js lädt danach neu) #}
+      <p class="mt-0.5 flex min-w-0 items-center gap-1.5 text-meta text-muted">
+        <span class="truncate">Limit {{ eur(s.max_price, cents=False) }}</span>
+        {% if s.state and s.active and next %}<span class="flex flex-none items-center gap-1" data-search-busy="{{ s.id }}">{{ ui.spinner(12) }}<span class="max-sm:sr-only">sucht</span></span>{% endif %}
+      </p>
       {% if s.last_error %}<p class="mt-1.5 line-clamp-3 text-meta text-over">{{ s.last_error }}</p>{% endif %}
       <p class="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1">
         <span class="{{ ui.num() }} text-[44px] leading-none font-semibold tracking-[-0.03em] {{ 'text-muted opacity-60' if not s.count }}" data-count>{{ s.count }}</span>
@@ -58,8 +62,9 @@
         {% else %}
         <p class="border-t border-line pt-3 text-meta">
           {%- if not s.active %}<span class="text-muted">Pausiert</span>
+          {%- elif s.state %}<span class="flex items-center gap-1.5 text-muted" data-search-busy="{{ s.id }}">{{ ui.spinner(13) }}<span data-busy-text>{{ 'Sucht gerade …' if s.state == 'running' else 'Sucht gleich …' }}</span></span>
           {%- elif s.last_run %}<span class="text-muted">Nichts unter Limit</span>
-          {%- else %}<span class="text-muted">Sucht gleich</span>{% endif -%}
+          {%- else %}<span class="text-muted">Noch nicht gesucht</span>{% endif -%}
         </p>
         {% endif %}
       </div>

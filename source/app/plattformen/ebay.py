@@ -277,6 +277,15 @@ def _web_url(value: object) -> str:
     return value if value.startswith("https://") and len(value) <= 2000 else ""
 
 
+def _leaf_category(d: dict) -> str | None:
+    """Unterste Kategorie eines Angebots (Issue #27): Suchergebnis leafCategoryIds, getItem categoryId."""
+    for cid in [*(d.get("leafCategoryIds") or []), d.get("categoryId"),
+                *[c.get("categoryId") for c in d.get("categories") or [] if isinstance(c, dict)]]:
+        if cid and str(cid).isdigit():
+            return str(cid)
+    return None
+
+
 def parse_listing(d: dict, pickup: bool = False) -> dict:
     """Wandelt eine eBay item_summary- oder getItem-Antwort in die gemeinsame Form um (basis.LISTING_FIELDS).
     Verkäuferdaten werden absichtlich nicht übernommen."""
@@ -352,6 +361,7 @@ def parse_listing(d: dict, pickup: bool = False) -> dict:
         "near": 0,   # setzt der Watcher, er kennt den Umkreis
         "epid": d.get("epid") or None,
         "cond": condition_class(d.get("conditionId")),
+        "category": _leaf_category(d),
     }
 
 

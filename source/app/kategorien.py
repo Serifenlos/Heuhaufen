@@ -97,6 +97,7 @@ def store(platform: str, version: str, nodes: list[dict], now: float | None = No
                      "fetched_at = excluded.fetched_at, checked_at = excluded.checked_at",
                      (platform, version, len(rows), now, now))
     _suggested.clear()
+    _trails.clear()
 
 
 # ---------------------------------------------------------------- Nachschlagen (nur Datenbank)
@@ -176,6 +177,33 @@ def lookup(keys) -> list[dict]:
 
 def names(keys) -> list[str]:
     return [c["name"] for c in lookup(keys)]
+
+
+def full_path(c: dict) -> str:
+    """„Kleidung & Accessoires › Herren › Herrenmode“ (Issue #27)."""
+    return (c["path"] + SEP if c.get("path") else "") + c["name"]
+
+
+_trails: dict[tuple[str, str], dict | None] = {}
+
+
+def trail(platform: str | None, cid: str | None) -> dict | None:
+    """Kategorie eines Angebots für die Anzeige (Issue #27): short „Herrenmode › Pullover & Strick“ (die
+    letzten zwei Ebenen), full der ganze Pfad. None, wenn der Baum die Nummer nicht kennt. Gemerkt, bis der
+    Baum neu geladen wird (store)."""
+    if not platform or not cid:
+        return None
+    key = (platform, str(cid))
+    if key not in _trails:
+        if len(_trails) > 5000:
+            _trails.clear()
+        row = get(platform, str(cid))
+        if row:
+            parent = row["path"].rsplit(SEP, 1)[-1] if row["path"] else ""
+            _trails[key] = {"short": (parent + SEP if parent else "") + row["name"], "full": full_path(row)}
+        else:
+            _trails[key] = None
+    return _trails[key]
 
 
 # ---------------------------------------------------------------- Vorschläge (Abfrage bei der Plattform)

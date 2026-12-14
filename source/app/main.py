@@ -97,6 +97,7 @@ def gallery_url(v: dict) -> str:
 templates.env.globals.update(
     eur=util.eur, countdown=util.countdown, end_clock=util.end_clock, local_time=util.local_time, ago=util.ago, date_time=util.date_time,
     gauge=util.gauge, asset=asset, image_url=image_url, gallery_url=gallery_url, app_name=config.APP_NAME,
+    category_trail=kategorien.trail,
     app_version=config.APP_VERSION, repo_url=config.REPO_URL,
 )
 
@@ -107,7 +108,7 @@ MESSAGES = {
     "deleted": "Gesuch gelöscht.",
     "paused": "Gesuch pausiert.",
     "resumed": "Gesuch läuft wieder.",
-    "run": "Suche gestartet. Lade die Seite in einem Moment neu.",
+    "run": "Suche gestartet.",
     "ntfy_sent": "Testnachricht gesendet. Sie sollte gleich auf deinem Handy erscheinen.",
     "ntfy_failed": "Die Testnachricht ist nicht angekommen.",
     "password": "Passwort geändert. Alle anderen Geräte sind abgemeldet.",
@@ -558,16 +559,63 @@ def _notices(request: Request) -> list[dict]:
     return out
 
 
+def search_state(s: dict, settings: dict) -> str | None:
+    """Läuft gerade eine Suche (Issue #25)? running: Heuhaufen sucht gerade danach, pending: die Suche ist
+    angestoßen (neues oder geändertes Gesuch, „Jetzt suchen“) und kommt gleich dran, None: nichts davon.
+    Ohne Zugang zu einer Plattform des Gesuchs sucht Heuhaufen gar nicht, dann auch None."""
+    if watcher.running == s["id"]:
+        return "running"
+    if s["active"] and s["last_run"] is None and any(p.configured(settings) for p in plattformen.of_search(s)):
+        return "pending"
+    return None
+
+
+@app.get("/suchstatus")
+async def search_status(request: Request):
+    """Stand der Suche je Gesuch für app.js („Sucht gerade …“, Issue #25): ?ids=3,5 → {"3": "running",
+    "5": null}. Nur eigene Gesuche; was nicht dazugehört, fehlt in der Antwort."""
+    ids = [int(x) for x in request.query_params.get("ids", "").split(",")[:50] if x.strip().isdigit()]
+    settings = user_settings(request)
+    out = {}
+    for sid in ids:
+        s = own_search(request, sid)
+        if s:
+            out[str(sid)] = search_state(s, settings)
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
+# Was beim Öffnen von Heuhaufen erscheint (Issue #28, Einstellungen → Anzeige): die Übersicht der Gesuche
+# oder ein Reiter von „Alle Angebote“. Vorgabe: alle Angebote.
+START_VIEWS = {"alle": "Alle Angebote", "heute": "Angebote heute", "morgen": "Angebote morgen",
+               "uebermorgen": "Angebote übermorgen", "sofortkauf": "Sofortkäufe", "gesuche": "Gesuche"}
+
+
+def start_view(settings: dict) -> str:
+    view = settings.get("start_view") or "alle"
+    return view if view in START_VIEWS else "alle"
+
+
 @app.get("/")
+async def home(request: Request):
+    view = start_view(user_settings(request))
+    return await _dashboard_page(request) if view == "gesuche" else await _offers_page(request, view)
+
+
+@app.get("/gesuche")
 async def dashboard(request: Request):
+    return await _dashboard_page(request)
+
+
+async def _dashboard_page(request: Request) -> HTMLResponse:
     now = time.time()
+    settings = user_settings(request)
     searches = db.q("SELECT * FROM searches WHERE user_id = ? ORDER BY active DESC, created_at DESC", (uid(request),))
     hidden = db.hidden_ids_by_search()
-    overviews = [
-        util.search_overview(s, db.q("SELECT * FROM items WHERE search_id = ?", (s["id"],)), now,
-                             hidden.get(s["id"]))
-        for s in searches
-    ]
+    overviews = []
+    for s in searches:
+        o = util.search_overview(s, db.q("SELECT * FROM items WHERE search_id = ?", (s["id"],)), now, hidden.get(s["id"]))
+        o["state"] = search_state(s, settings)
+        overviews.append(o)
     overviews.sort(key=util.dashboard_order)
     return render(request, "dashboard.html", active="searches", searches=overviews,
                   notices=_notices(request), last_tick=watcher.last_tick, now=now)
@@ -615,8 +663,10 @@ async def _offers_page(request: Request, tab: str) -> HTMLResponse:
 
 
 @app.get("/angebote")
-async def offers_today(request: Request):
-    return await _offers_page(request, "heute")
+async def offers_start(request: Request):
+    """Ohne Reiter: der aus der Startansicht (Issue #28), sonst „Alles“."""
+    view = start_view(user_settings(request))
+    return await _offers_page(request, view if view in OFFER_TABS else "alle")
 
 
 @app.get("/angebote/{tab}")
@@ -759,8 +809,8 @@ async def search_detail(request: Request, sid: int):
     show = request.query_params.get("show")
     hidden = _hidden_views(s, now) if show == "hidden" else []
     return render(request, "search_detail.html", active="searches", s=overview, now=now,
-                  results_max=result_limit(overview, settings),
-                  show=show, hidden=hidden, category_names=kategorien.names(s.get("categories")),
+                  results_max=result_limit(overview, settings), state=search_state(s, settings),
+                  show=show, hidden=hidden, categories=kategorien.lookup(s.get("categories")),
                   aspect_text=kategorien.aspect_text(s.get("aspects") or ""))
 
 
@@ -890,7 +940,7 @@ async def delete_search(request: Request, sid: int):
     if not own_search(request, sid):
         return not_found(request)
     db.ex("DELETE FROM searches WHERE id = ?", (sid,))
-    return back("/", "deleted")
+    return back("/gesuche", "deleted")
 
 
 # ---------------------------------------------------------------- Kategorien (Auswahl im Gesuch-Formular)
@@ -977,6 +1027,7 @@ def _settings_page(request: Request, errors: dict | None = None, values: dict | 
     s = {**stored, **(values or {})}
     return render(request, "settings.html", status_code=status, active="settings", s=s, user=user,
                   errors=errors or {}, sessions=sessions, platforms=_platform_panels(stored),
+                  start_views=START_VIEWS, start=start_view(s),
                   ntfy_error=watcher.ntfy_error(user["id"]), has_token=bool(s.get("ntfy_token")),
                   image_cache=images.stats() if user["role"] == "admin" else None,   # Cache: für alle gemeinsam
                   category_trees=[(p, kategorien.status(p.key)) for p in plattformen.ALL.values() if p.categories]
@@ -1037,7 +1088,9 @@ async def save_general(request: Request):
 @app.post("/settings/display")
 async def save_display(request: Request):
     form = await checked_form(request)
-    db.set_settings({"price_with_shipping": "1" if form.get("price_with_shipping") else "0"}, uid(request))
+    view = form.get("start_view")
+    db.set_settings({"price_with_shipping": "1" if form.get("price_with_shipping") else "0",
+                     "start_view": view if view in START_VIEWS else "alle"}, uid(request))
     return back("/settings", "display", anchor="anzeige")
 
 
